@@ -273,6 +273,21 @@ def run_once(wallet, hours, state_path, email=False, dry_run=False):
         return 0
 
     state = load_state(state_path)
+    if "_initialized" not in state:
+        state["_initialized"] = {"at": report["window_end"]}
+        for group in report["matches"]:
+            state[group["key"]] = {
+                "alerted_at": report["window_end"],
+                "latest_trade": group["latest"],
+            }
+        save_state(state_path, state)
+        print(
+            "Initial baseline recorded for {} existing matches; no email sent.".format(
+                len(report["matches"])
+            )
+        )
+        return 0
+
     if send_new_alerts(report, state, smtp_sender()):
         save_state(state_path, state)
     return 0

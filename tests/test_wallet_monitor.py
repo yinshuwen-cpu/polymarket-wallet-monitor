@@ -123,7 +123,7 @@ class WalletMonitorTest(unittest.TestCase):
         self.assertFalse(monitor.send_new_alerts(report, state, send))
         self.assertEqual(send.call_count, 2)
 
-    def test_run_writes_state_after_success(self):
+    def test_first_email_run_records_baseline_without_sending(self):
         report = {
             "wallet": monitor.WALLET,
             "window_start": "a",
@@ -133,12 +133,38 @@ class WalletMonitorTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "alerts.json"
+            sender = Mock()
             with patch.object(monitor, "scan", return_value=report), patch.object(
-                monitor, "smtp_sender", return_value=Mock()
+                monitor, "smtp_sender", return_value=sender
             ):
                 result = monitor.run_once(monitor.WALLET, 24, state_path, email=True)
 
             self.assertEqual(result, 0)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertIn("_initialized", state)
+            self.assertIn("0xabc:1", state)
+            sender.assert_not_called()
+
+    def test_initialized_run_sends_new_match(self):
+        report = {
+            "wallet": monitor.WALLET,
+            "window_start": "a",
+            "window_end": "b",
+            "trade_rows": 1,
+            "matches": monitor.find_matches([trade("a", "11000")]),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "alerts.json"
+            state_path.write_text(
+                json.dumps({"_initialized": {"at": "earlier"}}), encoding="utf-8"
+            )
+            sender = Mock()
+            with patch.object(monitor, "scan", return_value=report), patch.object(
+                monitor, "smtp_sender", return_value=sender
+            ):
+                monitor.run_once(monitor.WALLET, 24, state_path, email=True)
+
+            sender.assert_called_once()
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertIn("0xabc:1", state)
 
