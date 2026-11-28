@@ -69,6 +69,7 @@ class WalletMonitorTest(unittest.TestCase):
 
     def test_email_has_both_recipients(self):
         smtp = Mock()
+        smtp.send_message.return_value = {}
         smtp_context = Mock()
         smtp_context.__enter__ = Mock(return_value=smtp)
         smtp_context.__exit__ = Mock(return_value=False)
@@ -85,6 +86,7 @@ class WalletMonitorTest(unittest.TestCase):
 
     def test_blank_optional_smtp_secrets_use_qq_defaults(self):
         smtp = Mock()
+        smtp.send_message.return_value = {}
         smtp_context = Mock()
         smtp_context.__enter__ = Mock(return_value=smtp)
         smtp_context.__exit__ = Mock(return_value=False)
@@ -101,6 +103,24 @@ class WalletMonitorTest(unittest.TestCase):
             monitor.smtp_sender()("subject", "body")
 
         self.assertEqual(smtp_ssl.call_args.args[:2], ("smtp.qq.com", 465))
+
+    def test_rejected_smtp_recipient_fails_delivery(self):
+        smtp = Mock()
+        smtp.send_message.return_value = {
+            "first@qq.com": (550, b"recipient rejected")
+        }
+        smtp_context = Mock()
+        smtp_context.__enter__ = Mock(return_value=smtp)
+        smtp_context.__exit__ = Mock(return_value=False)
+        with patch.dict("os.environ", {
+            "SMTP_USER": "sender@qq.com",
+            "SMTP_PASSWORD": "authorization-code",
+            "ALERT_RECIPIENTS": "first@qq.com,second@qq.com",
+        }, clear=True), patch.object(
+            monitor.smtplib, "SMTP_SSL", return_value=smtp_context
+        ):
+            with self.assertRaisesRegex(OSError, "rejected"):
+                monitor.smtp_sender()("subject", "body")
 
     def test_state_changes_only_after_successful_email(self):
         match = monitor.find_matches([trade("a", "11000")])[0]
@@ -194,6 +214,35 @@ class WalletMonitorTest(unittest.TestCase):
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertIn("_initialized", state)
             self.assertIn("0xabc:1", state)
+
+    def test_forced_current_report_sends_without_changing_state(self):
+        report = {
+            "wallet": monitor.WALLET,
+            "window_start": "a",
+            "window_end": "b",
+            "trade_rows": 1,
+            "matches": monitor.find_matches([trade("a", "11000")]),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "alerts.json"
+            original = {"_initialized": {"at": "earlier"}, "existing": {}}
+            state_path.write_text(json.dumps(original), encoding="utf-8")
+            sender = Mock()
+            with patch.object(monitor, "scan", return_value=report), patch.object(
+                monitor, "smtp_sender", return_value=sender
+            ):
+                monitor.run_once(
+                    monitor.WALLET,
+                    24,
+                    state_path,
+                    email=True,
+                    force_current_report=True,
+                )
+
+            sender.assert_called_once()
+            self.assertEqual(
+                json.loads(state_path.read_text(encoding="utf-8")), original
+            )
 
 
 if __name__ == "__main__":

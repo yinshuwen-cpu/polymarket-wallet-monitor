@@ -226,7 +226,13 @@ def smtp_sender():
             host, port, timeout=20, context=ssl.create_default_context()
         ) as mail:
             mail.login(user, password)
-            mail.send_message(message)
+            rejected = mail.send_message(message)
+            if rejected:
+                raise OSError(
+                    "SMTP rejected recipients: {}".format(
+                        ", ".join(sorted(rejected))
+                    )
+                )
 
     return send
 
@@ -273,10 +279,20 @@ def run_once(
     email=False,
     dry_run=False,
     send_current_on_first_run=False,
+    force_current_report=False,
 ):
     report = scan(wallet, hours)
     print(format_report(report))
     if dry_run or not email:
+        return 0
+
+    if force_current_report:
+        if report["matches"]:
+            smtp_sender()(
+                "Polymarket 24小时监控测试：{} 个命中".format(len(report["matches"])),
+                format_report(report),
+            )
+            print("Forced current report sent; alert state unchanged.")
         return 0
 
     state = load_state(state_path)
@@ -316,6 +332,7 @@ def main(argv=None):
     parser.add_argument("--email", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--send-current-on-first-run", action="store_true")
+    parser.add_argument("--force-current-report", action="store_true")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"0x[0-9a-f]{40}", args.wallet) or args.hours < 1:
         parser.error("Invalid wallet or lookback window")
@@ -327,6 +344,7 @@ def main(argv=None):
             args.email,
             args.dry_run,
             args.send_current_on_first_run,
+            args.force_current_report,
         )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print("Polymarket monitor failed: {}".format(exc), file=sys.stderr)
