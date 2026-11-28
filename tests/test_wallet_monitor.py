@@ -168,6 +168,33 @@ class WalletMonitorTest(unittest.TestCase):
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertIn("0xabc:1", state)
 
+    def test_first_email_run_can_send_current_report(self):
+        report = {
+            "wallet": monitor.WALLET,
+            "window_start": "a",
+            "window_end": "b",
+            "trade_rows": 1,
+            "matches": monitor.find_matches([trade("a", "11000")]),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "alerts.json"
+            sender = Mock()
+            with patch.object(monitor, "scan", return_value=report), patch.object(
+                monitor, "smtp_sender", return_value=sender
+            ):
+                monitor.run_once(
+                    monitor.WALLET,
+                    24,
+                    state_path,
+                    email=True,
+                    send_current_on_first_run=True,
+                )
+
+            sender.assert_called_once()
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertIn("_initialized", state)
+            self.assertIn("0xabc:1", state)
+
 
 if __name__ == "__main__":
     unittest.main()

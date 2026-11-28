@@ -266,7 +266,14 @@ def save_state(path, state):
     temporary.replace(path)
 
 
-def run_once(wallet, hours, state_path, email=False, dry_run=False):
+def run_once(
+    wallet,
+    hours,
+    state_path,
+    email=False,
+    dry_run=False,
+    send_current_on_first_run=False,
+):
     report = scan(wallet, hours)
     print(format_report(report))
     if dry_run or not email:
@@ -280,12 +287,20 @@ def run_once(wallet, hours, state_path, email=False, dry_run=False):
                 "alerted_at": report["window_end"],
                 "latest_trade": group["latest"],
             }
-        save_state(state_path, state)
-        print(
-            "Initial baseline recorded for {} existing matches; no email sent.".format(
-                len(report["matches"])
+        if send_current_on_first_run and report["matches"]:
+            smtp_sender()(
+                "Polymarket 首次监控测试：{} 个命中".format(len(report["matches"])),
+                format_report(report),
             )
-        )
+        save_state(state_path, state)
+        if send_current_on_first_run and report["matches"]:
+            print("Initial report sent and baseline recorded.")
+        else:
+            print(
+                "Initial baseline recorded for {} existing matches; no email sent.".format(
+                    len(report["matches"])
+                )
+            )
         return 0
 
     if send_new_alerts(report, state, smtp_sender()):
@@ -300,11 +315,19 @@ def main(argv=None):
     parser.add_argument("--state", type=Path, default=Path("state/alerts.json"))
     parser.add_argument("--email", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--send-current-on-first-run", action="store_true")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"0x[0-9a-f]{40}", args.wallet) or args.hours < 1:
         parser.error("Invalid wallet or lookback window")
     try:
-        return run_once(args.wallet, args.hours, args.state, args.email, args.dry_run)
+        return run_once(
+            args.wallet,
+            args.hours,
+            args.state,
+            args.email,
+            args.dry_run,
+            args.send_current_on_first_run,
+        )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print("Polymarket monitor failed: {}".format(exc), file=sys.stderr)
         return 1
